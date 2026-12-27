@@ -227,6 +227,26 @@ TL_PATCH TL_DEVICE bfloat16_t __hfma(const bfloat16_t x, const bfloat16_t y,
 #endif
 }
 
+// __hneu function for half_t and bfloat16_t. CUTLASS lowers their operator!=
+// to the ordered __hne, which is false when an operand is NaN, while TIR !=
+// is true then.
+TL_PATCH TL_DEVICE bool __hneu(const half_t x, const half_t y) {
+#if defined(__CUDA_ARCH__) && (__CUDA_ARCH__ >= 530)
+  return __hneu(x.to_half(), y.to_half());
+#else
+  return float(x) != float(y);
+#endif
+}
+
+TL_PATCH TL_DEVICE bool __hneu(const bfloat16_t x, const bfloat16_t y) {
+#if defined(__CUDA_ARCH__) && (__CUDA_ARCH__ >= 800)
+  return __hneu(x.to_nv_bfloat16(), y.to_nv_bfloat16());
+#else
+  // CUDA declares the native __nv_bfloat16 __hneu overload only for SM80+.
+  return float(x) != float(y);
+#endif
+}
+
 // 16-bit lowering emits these h* names, but CUDA has no overload of them
 // that accepts the CUTLASS wrapper types. Evaluate in float32 and convert
 // the result back to the source type.

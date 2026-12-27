@@ -1,4 +1,4 @@
-"""Packed FP16/BF16 comparisons must preserve scalar boolean semantics."""
+"""FP16/BF16 comparisons must keep C boolean semantics for NaN operands, in scalar and packed code."""
 
 import operator
 import re
@@ -93,6 +93,32 @@ def test_packed_comparison_special_values(dtype, lanes, op, broadcast):
     torch.testing.assert_close(result[2], (~expected).int(), rtol=0, atol=0)
     # Simplification may canonicalize a > b into b < a (and >= into <=).
     assert re.search(r"__h(?:eq|neu|lt|le|gt|ge)2_mask", kernel.get_kernel_source())
+
+
+def _scalar_kernel(dtype, op):
+    compare = OPS[op]
+
+    @T.prim_func
+    def kernel(A: T.Tensor((128,), dtype), B: T.Tensor((128,), dtype), C: T.Tensor((128,), "int32")):
+        with T.Kernel(1, threads=128):
+            for i in T.Parallel(128):
+                C[i] = T.cast(compare(A[i], B[i]), "int32")
+
+    return kernel
+
+
+@tilelang.testing.requires_cuda
+@tilelang.testing.requires_cuda_compute_version_ge(8, 0)
+@pytest.mark.parametrize("dtype", ["float16", "bfloat16"])
+@pytest.mark.parametrize("op", OPS)
+def test_scalar_comparison_special_values(dtype, op):
+    nan, inf = float("nan"), float("inf")
+    # NaN on either operand and on both, then equal, unequal, infinite and signed-zero pairs.
+    a = torch.tensor([nan, 1, nan, 1, 1, inf, -inf, -0.0], dtype=getattr(torch, dtype)).repeat(16).cuda()
+    b = torch.tensor([1, nan, nan, 1, 2, inf, inf, 0.0], dtype=getattr(torch, dtype)).repeat(16).cuda()
+    with tilelang.testing.without_kernel_cache():
+        kernel = tilelang.compile(_scalar_kernel(dtype, op), out_idx=[2])
+    torch.testing.assert_close(kernel(a, b), OPS[op](a, b).int(), rtol=0, atol=0)
 
 
 @tilelang.testing.requires_cuda

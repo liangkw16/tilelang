@@ -431,6 +431,7 @@ void CodeGenTileLangCUDA::ReserveKeywordsAsUnique_() {
   name_supply_->ReserveName("isfinite");
   name_supply_->ReserveName("isinf");
   name_supply_->ReserveName("isnan");
+  name_supply_->ReserveName("__hneu");
 
   // skip single precision mathematical functions
   name_supply_->ReserveName("acosf");
@@ -2472,6 +2473,25 @@ void CodeGenTileLangCUDA::VisitExpr_(const MaxNode *op, std::ostream &os) {
   }
 
   // For all other scalar types (int, uint), use default implementation
+  CodeGenC::VisitExpr_(op, os);
+}
+
+void CodeGenTileLangCUDA::VisitExpr_(const NENode *op, std::ostream &os) {
+  // CUTLASS lowers operator!= of half_t and bfloat16_t to the ordered __hne,
+  // which is false when an operand is NaN. TIR != is true then, like the
+  // __hneu2_mask of the packed path, so scalars use the __hneu overloads from
+  // tl_templates/cuda/common.h. Vectors keep the lane-wise lowering, and so do
+  // operands of different types, which C++ already compares in float.
+  const DataType lhs_type = op->a.dtype();
+  if (op->dtype.lanes() == 1 && lhs_type == op->b.dtype() &&
+      (lhs_type.is_float16() || lhs_type.is_bfloat16())) {
+    os << "__hneu(";
+    PrintExpr(op->a, os);
+    os << ", ";
+    PrintExpr(op->b, os);
+    os << ')';
+    return;
+  }
   CodeGenC::VisitExpr_(op, os);
 }
 
